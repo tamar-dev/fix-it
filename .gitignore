@@ -1,0 +1,11 @@
+bin/
+obj/
+node_modules/
+src/SederBabayit.Api/wwwroot/
+*.user
+.vs/
+.vscode/
+.idea/
+.DS_Store
+appsettings.*.local.json
+*.tsbuildinfo

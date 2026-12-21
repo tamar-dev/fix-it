@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SederBabayit.Api/SederBabayit.Api.csproj" />
+    <Project Path="src/SederBabayit.Application/SederBabayit.Application.csproj" />
+    <Project Path="src/SederBabayit.Domain/SederBabayit.Domain.csproj" />
+    <Project Path="src/SederBabayit.Infrastructure/SederBabayit.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SederBabayit.Tests/SederBabayit.Tests.csproj" />
+  </Folder>
+</Solution>

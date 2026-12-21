@@ -1,0 +1,17 @@
+{
+  "name": "סדר בבית",
+  "short_name": "סדר בבית",
+  "description": "משימות הבית שחוזרות לפי תדירות, ורשימה יומית שמתאימה לזמן ולכוח שיש לך.",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FBF7F2",
+  "theme_color": "#5B4BDB",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
