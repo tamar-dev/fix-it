@@ -19,6 +19,9 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
     private async Task<HouseTask> TaskAsync(Caller c, Guid id, CancellationToken ct) =>
         await db.Tasks.FirstOrDefaultAsync(t => t.Id == id && t.HouseholdId == c.HouseholdId, ct) ?? throw new NotFoundException("המשימה לא נמצאה.");
 
+    private Task<Dictionary<Guid, bool>> OverridesAsync(Guid householdId, DateOnly date, CancellationToken ct) =>
+        db.DayOverrides.Where(o => o.HouseholdId == householdId && o.Date == date).ToDictionaryAsync(o => o.TaskId, o => o.IsAdded, ct);
+
     private async Task<(List<HouseTask> Tasks, CompletionIndex Index)> LoadAsync(Guid householdId, DateOnly today, CancellationToken ct)
     {
         var tasks = await db.Tasks.Where(t => t.HouseholdId == householdId).ToListAsync(ct);
@@ -34,6 +37,7 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
         DateOnly? next = t.Kind switch
         {
             TaskKind.Accumulating => (last ?? t.Baseline) is { } from ? from.AddDays(t.Interval!.Value.ApproxDays) : today,
+            TaskKind.OnDemand => null,
             _ => Enumerable.Range(idx.DoneOn(t.Id, today) ? 1 : 0, 8).Select(today.AddDays)
                     .FirstOrDefault(d => t.Days.Includes(d.DayOfWeek))
         };
@@ -101,7 +105,7 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
                 db.Tasks.Add(HouseTask.CreateAccumulating(h.Id, t.Name, t.Category, t.EstMinutes, interval, t.IsMust,
                     DailyPlanner.SpreadBaseline(today, interval, ++i)));
             }
-            else db.Tasks.Add(HouseTask.CreateSlot(h.Id, t.Name, t.Category, t.EstMinutes, t.Days.ToWeekDays(), t.IsMust));
+            else db.Tasks.Add(Build(h.Id, t, today));
         }
         h.MarkOnboarded();
         await db.SaveChangesAsync(ct);
@@ -122,15 +126,21 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
         var h = await HouseholdAsync(c, ct);
         if (await db.Tasks.CountAsync(x => x.HouseholdId == h.Id, ct) >= 300) throw new DomainException("הגעת למספר המשימות המרבי.");
         var today = h.Today(clock.GetUtcNow());
-        var task = t.Kind == TaskKind.Accumulating
-            // A task added later counts from today: first due one interval from now.
-            ? HouseTask.CreateAccumulating(h.Id, t.Name, t.Category, t.EstMinutes,
-                t.Interval.ToInterval() ?? throw new DomainException("למשימה מצטברת חייבת להיות תדירות."), t.IsMust, today)
-            : HouseTask.CreateSlot(h.Id, t.Name, t.Category, t.EstMinutes, t.Days.ToWeekDays(), t.IsMust);
+        // An accumulating task added later counts from today: first due one interval from now.
+        var task = Build(h.Id, t, today);
         db.Tasks.Add(task);
         await db.SaveChangesAsync(ct);
         return ToDto(task, today, new CompletionIndex([]));
     }
+
+    private static HouseTask Build(Guid householdId, TaskInput t, DateOnly baseline) => t.Kind switch
+    {
+        TaskKind.Accumulating => HouseTask.CreateAccumulating(householdId, t.Name, t.Category, t.EstMinutes,
+            t.Interval.ToInterval() ?? throw new DomainException("למשימה מצטברת חייבת להיות תדירות."), t.IsMust, baseline),
+        TaskKind.Slot => HouseTask.CreateSlot(householdId, t.Name, t.Category, t.EstMinutes, t.Days.ToWeekDays(), t.IsMust),
+        TaskKind.OnDemand => HouseTask.CreateOnDemand(householdId, t.Name, t.Category, t.EstMinutes, t.IsMust),
+        _ => throw new DomainException("סוג משימה לא מוכר.")
+    };
 
     public async Task<TaskDto> UpdateTaskAsync(Caller c, Guid id, TaskInput t, CancellationToken ct)
     {
@@ -178,6 +188,39 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
         await db.Completions.Where(x => x.TaskId == id && x.Date == date).ExecuteDeleteAsync(ct);
     }
 
+    public enum DayAction { Add, Remove, Restore }
+
+    /// <summary>
+    /// Changes one day's list by hand, today through six days ahead.
+    /// Add: the task enters that day whatever its schedule. Remove: it is taken
+    /// off. Restore: the day goes back to the automatic plan for that task.
+    /// Removing an as-needed task that was only there because it was added just
+    /// drops the addition, since nothing would bring it back by itself.
+    /// </summary>
+    public async Task ChangeDayAsync(Caller c, Guid id, DateOnly date, DayAction action, CancellationToken ct)
+    {
+        var task = await TaskAsync(c, id, ct);
+        var h = await HouseholdAsync(c, ct);
+        var today = h.Today(clock.GetUtcNow());
+        if (date < today || date > today.AddDays(6)) throw new DomainException("אפשר לשנות רק את היום ואת השבוע הקרוב.");
+        var existing = await db.DayOverrides.FirstOrDefaultAsync(o => o.TaskId == id && o.Date == date, ct);
+        var now = clock.GetUtcNow();
+
+        switch (action)
+        {
+            case DayAction.Restore:
+            case DayAction.Remove when task.Kind == TaskKind.OnDemand:
+                if (existing is not null) db.DayOverrides.Remove(existing);
+                break;
+            default:
+                var add = action == DayAction.Add;
+                if (existing is null) db.DayOverrides.Add(DayOverride.Create(task, date, add, c.UserId, now));
+                else existing.Set(add, c.UserId, now);
+                break;
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
     // ---- planning -------------------------------------------------------------
 
     public async Task<PlanDto> TodayAsync(Caller c, Energy energy, CancellationToken ct)
@@ -185,7 +228,8 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
         var h = await HouseholdAsync(c, ct);
         var today = h.Today(clock.GetUtcNow());
         var (tasks, idx) = await LoadAsync(h.Id, today, ct);
-        var plan = DailyPlanner.Plan(today, energy, h, tasks, idx);
+        var overrides = await OverridesAsync(h.Id, today, ct);
+        var plan = DailyPlanner.Plan(today, energy, h, tasks, idx, overrides);
 
         var weekStart = today.AddDays(-(int)today.DayOfWeek);
         var week = Enumerable.Range(0, 7).Select(weekStart.AddDays).Select(d =>
@@ -196,7 +240,8 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
         var weekDone = await db.Completions.CountAsync(x => x.HouseholdId == h.Id && x.Date >= weekStart && x.Date <= today, ct);
 
         return new PlanDto(today, (int)today.DayOfWeek, energy, plan.CapacityMinutes, plan.IsHeavyDay, plan.DeferredCount,
-            plan.Items.Select(i => new PlanItemDto(ToDto(i.Task, today, idx), i.IsDone, i.IsQuickWin)).ToList(),
+            plan.Items.Select(i => new PlanItemDto(ToDto(i.Task, today, idx), i.IsDone, i.IsQuickWin, i.IsManual)).ToList(),
+            plan.Removed.Select(t => ToDto(t, today, idx)).ToList(),
             new WeeklyDto(weekDone, h.WeeklyGoal), week);
     }
 
@@ -205,6 +250,6 @@ public sealed class HomeService(IAppDbContext db, TimeProvider clock)
     {
         var tomorrow = today.AddDays(1);
         var (tasks, idx) = await LoadAsync(h.Id, tomorrow, ct);
-        return DailyPlanner.Plan(tomorrow, Energy.Mid, h, tasks, idx);
+        return DailyPlanner.Plan(tomorrow, Energy.Mid, h, tasks, idx, await OverridesAsync(h.Id, tomorrow, ct));
     }
 }

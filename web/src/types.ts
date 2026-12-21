@@ -1,5 +1,5 @@
 export type Category = 'kitchen' | 'laundry' | 'cleaning' | 'kids' | 'entry' | 'other'
-export type TaskKind = 'accumulating' | 'slot'
+export type TaskKind = 'accumulating' | 'slot' | 'onDemand'
 export type IntervalUnit = 'day' | 'week' | 'month' | 'year'
 export type Energy = 'low' | 'mid' | 'high'
 
@@ -24,7 +24,7 @@ export interface Task extends TaskInput {
   nextDue: string | null
 }
 
-export interface PlanItem { task: Task; isDone: boolean; isQuickWin: boolean }
+export interface PlanItem { task: Task; isDone: boolean; isQuickWin: boolean; isManual: boolean }
 
 export interface WeekDayLoad { date: string; dayOfWeek: number; minutes: number; isHeavy: boolean; isToday: boolean }
 
@@ -36,6 +36,8 @@ export interface Plan {
   isHeavyDay: boolean
   deferredCount: number
   items: PlanItem[]
+  /** Tasks taken off today by hand that would otherwise be on the list. */
+  removed: Task[]
   weekly: { done: number; goal: number }
   week: WeekDayLoad[]
 }

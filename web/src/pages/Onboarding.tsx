@@ -5,6 +5,7 @@ import type { Category, DayProfile, LibraryItem, Me } from '../types'
 import { CAT_KEYS, CATS, CatTile, CHECK, DAY_NAMES, DAYS, freqText, hours, Icon, PRESETS, presetKey, toast, weeklyMinutes } from '../ui'
 
 type Row = LibraryItem & { on: boolean }
+const ON_DEMAND = 'ondemand'
 
 export function Onboarding({ me }: { me: Me }) {
   const qc = useQueryClient()
@@ -25,8 +26,9 @@ export function Onboarding({ me }: { me: Me }) {
   function addCustom() {
     const name = custom.name.trim()
     if (!name) { toast('צריך לכתוב שם למשימה'); return }
-    const interval = PRESETS.find(p => presetKey(p.interval) === custom.preset)!.interval
-    setRows([...rows!, { key: 'c' + Date.now(), name, category: custom.category, estMinutes: 15, kind: 'accumulating', interval, days: [], isMust: false, selectedByDefault: true, on: true }])
+    const onDemand = custom.preset === ON_DEMAND
+    const interval = onDemand ? { value: 1, unit: 'week' as const } : PRESETS.find(p => presetKey(p.interval) === custom.preset)!.interval
+    setRows([...rows!, { key: 'c' + Date.now(), name, category: custom.category, estMinutes: 15, kind: onDemand ? 'onDemand' : 'accumulating', interval, days: [], isMust: false, selectedByDefault: true, on: true }])
     setCustom({ ...custom, name: '' })
     toast('נוסף לרשימה')
   }
@@ -34,7 +36,8 @@ export function Onboarding({ me }: { me: Me }) {
   async function finish() {
     setBusy(true)
     try {
-      await api.onboard({ tasks: chosen.map(({ name, category, estMinutes, kind, interval, days, isMust }) => ({ name, category, estMinutes, kind, interval, days, isMust })), days })
+      await api.onboard({ tasks: chosen.map(({ name, category, estMinutes, kind, interval, days, isMust }) =>
+        ({ name, category, estMinutes, kind, interval: kind === 'accumulating' ? interval : null, days: kind === 'slot' ? days : [], isMust })), days })
       await qc.invalidateQueries()
       toast('הכול מוכן! המשימות פוזרו על פני הזמן, כדי שלא הכול ייפול היום')
     } catch (e) { toast((e as Error).message) } finally { setBusy(false) }
@@ -63,9 +66,12 @@ export function Onboarding({ me }: { me: Me }) {
                     {r.name}<br /><span className="sub sm">{r.estMinutes} דק׳{r.isMust ? ' · חובה' : ''}</span></span>
                   {r.kind === 'slot'
                     ? <span className="fixed">{freqText(r)}</span>
-                    : <select className="sel" aria-label={'תדירות: ' + r.name} value={presetKey(r.interval!)}
-                        onChange={e => update(r.key, { interval: PRESETS.find(p => presetKey(p.interval) === e.target.value)!.interval })}>
+                    : <select className="sel" aria-label={'תדירות: ' + r.name} value={r.kind === 'onDemand' ? ON_DEMAND : presetKey(r.interval!)}
+                        onChange={e => update(r.key, e.target.value === ON_DEMAND
+                          ? { kind: 'onDemand' }
+                          : { kind: 'accumulating', interval: PRESETS.find(p => presetKey(p.interval) === e.target.value)!.interval })}>
                         {PRESETS.map(p => <option key={presetKey(p.interval)} value={presetKey(p.interval)}>{p.label}</option>)}
+                        <option value={ON_DEMAND}>לפי הצורך</option>
                       </select>}
                 </div>
               ))}
@@ -80,7 +86,8 @@ export function Onboarding({ me }: { me: Me }) {
             <select className="sel grow" aria-label="חדר" value={custom.category} onChange={e => setCustom({ ...custom, category: e.target.value as Category })}>
               {CAT_KEYS.map(c => <option key={c} value={c}>{CATS[c].name}</option>)}</select>
             <select className="sel grow" aria-label="תדירות" value={custom.preset} onChange={e => setCustom({ ...custom, preset: e.target.value })}>
-              {PRESETS.map(p => <option key={presetKey(p.interval)} value={presetKey(p.interval)}>{p.label}</option>)}</select>
+              {PRESETS.map(p => <option key={presetKey(p.interval)} value={presetKey(p.interval)}>{p.label}</option>)}
+              <option value={ON_DEMAND}>לפי הצורך</option></select>
           </div>
           <button className="btn2" onClick={addCustom}>+ הוספה לרשימה</button>
         </section>

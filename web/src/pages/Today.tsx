@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api'
-import type { Energy, Me, Plan, PlanItem } from '../types'
-import { CATS, CatTile, CHECK, DAY_NAMES, DAYS, Dialog, freqText, Icon, toast } from '../ui'
+import type { Energy, Me, Plan, PlanItem, Task } from '../types'
+import { CATS, CatTile, CHECK, DAY_NAMES, DAYS, daysFrom, Dialog, freqText, Icon, toast } from '../ui'
+
+const X = 'M6 6l12 12M18 6L6 18'
 
 const ENERGY: { id: Energy; name: string; sub: string; factor: number; color: string }[] = [
   { id: 'low', name: 'מעט כוח', sub: 'רק החובה ומשהו קטן', factor: 0.45, color: '#2F7BEA' },
@@ -36,6 +38,7 @@ export function Today({ me }: { me: Me }) {
   const [energy, setEnergyState] = useState<Energy>(readEnergy)
   const [ten, setTen] = useState(false)
   const [showDone, setShowDone] = useState(false)
+  const [adding, setAdding] = useState(false)
   const q = useQuery({ queryKey: ['today', energy], queryFn: () => api.today(energy) })
 
   const setEnergy = (e: Energy) => {
@@ -61,6 +64,13 @@ export function Today({ me }: { me: Me }) {
       const p = qc.getQueryData<Plan>(['today', energy])
       if (!i.isDone && p && p.items.every(x => x.isDone)) setTimeout(() => setShowDone(true), 350)
     },
+    onSettled: () => { qc.invalidateQueries({ queryKey: ['today'] }); qc.invalidateQueries({ queryKey: ['tasks'] }) }
+  })
+
+  const change = useMutation({
+    mutationFn: (v: { id: string; action: 'add' | 'remove' | 'restore' }) => api.changeDay(q.data!.date, v.id, v.action),
+    onSuccess: (_r, v) => toast(v.action === 'add' ? 'נוסף להיום' : v.action === 'remove' ? 'הוסר מהיום' : 'הוחזר לרשימה'),
+    onError: e => toast((e as Error).message),
     onSettled: () => { qc.invalidateQueries({ queryKey: ['today'] }); qc.invalidateQueries({ queryKey: ['tasks'] }) }
   })
 
@@ -102,22 +112,34 @@ export function Today({ me }: { me: Me }) {
           {list.length ? list.map(i => {
             const c = CATS[i.task.category]
             return (
-              <button key={i.task.id} className={'task' + (i.isDone ? ' done' : '')} style={{ '--c': c.color } as React.CSSProperties}
+              <div key={i.task.id} className="task-row">
+              <button className={'task' + (i.isDone ? ' done' : '')} style={{ '--c': c.color } as React.CSSProperties}
                 aria-pressed={i.isDone} onClick={() => toggle.mutate(i)}>
                 <span className="box"><Icon d={CHECK} size={18} stroke={3} color="#fff" /></span>
                 <CatTile cat={i.task.category} />
                 <span className="tx"><b>{i.task.name}</b>
                   <span className="meta">{c.name} · {freqText(i.task)}
                     {i.task.isMust && <span className="tag t-must">חובה</span>}
-                    {i.isQuickWin && <span className="tag t-quick">ניצחון קטן</span>}</span></span>
+                    {i.isQuickWin && <span className="tag t-quick">ניצחון קטן</span>}
+                    {i.isManual && <span className="tag t-manual">נוסף ידנית</span>}</span></span>
                 <span className="min">{i.task.estMinutes} דק׳</span>
               </button>
+              {!i.isDone && <button className="rm" aria-label={'הסרה מהיום: ' + i.task.name} title="לא היום"
+                disabled={change.isPending} onClick={() => change.mutate({ id: i.task.id, action: 'remove' })}><Icon d={X} size={18} /></button>}
+              </div>
             )
           }) : <div className="card empty">{ten ? 'אין משימות פתוחות שנכנסות ב־10 דקות. מגיע לך לנוח.' : 'אין משימות להיום. ערב חופשי!'}</div>}
           {plan.isHeavyDay && plan.deferredCount > 0 && energy !== 'high' &&
             <p className="sub">יום עמוס: {plan.deferredCount} משימות גמישות נדחו ליום רגוע יותר.</p>}
           {!plan.isHeavyDay && plan.deferredCount > 0 &&
             <p className="sub">{plan.deferredCount} משימות שהגיע זמנן לא נכנסו בזמן של היום, והן יחכו למחר.</p>}
+          {plan.removed.length > 0 && (
+            <div className="removed"><span className="sub sm">הוסרו מהיום:</span>
+              {plan.removed.map(t => <button key={t.id} className="chip" onClick={() => change.mutate({ id: t.id, action: 'restore' })}>
+                {t.name} · החזרה</button>)}
+            </div>
+          )}
+          <button className="btn2 add" onClick={() => setAdding(true)}>+ הוספת משימה להיום</button>
           <button className="btn" onClick={() => setShowDone(true)}>סיימתי להיום</button>
         </div>
         <aside className="col-side">
@@ -144,6 +166,7 @@ export function Today({ me }: { me: Me }) {
           </div>
         </aside>
       </div>
+      {adding && <AddDialog plan={plan} onAdd={id => change.mutate({ id, action: 'add' })} onClose={() => setAdding(false)} />}
       {showDone && <DoneDialog plan={qc.getQueryData<Plan>(['today', energy]) ?? plan} onClose={() => setShowDone(false)} />}
     </>
   )
@@ -191,6 +214,43 @@ function DoneDialog({ plan, onClose }: { plan: Plan; onClose: () => void }) {
         <button className="btn grow" onClick={copy}>שיתוף ההספקים</button>
         <button className="btn2" onClick={onClose}>סגירה</button>
       </div>
+    </Dialog>
+  )
+}
+
+function AddDialog({ plan, onAdd, onClose }: { plan: Plan; onAdd: (id: string) => void; onClose: () => void }) {
+  const tasks = useQuery({ queryKey: ['tasks'], queryFn: api.tasks })
+  const [find, setFind] = useState('')
+  const onList = new Set(plan.items.map(i => i.task.id))
+  const f = find.trim()
+  const free = (tasks.data ?? []).filter(t => !onList.has(t.id) && !t.isPaused && (!f || t.name.includes(f)))
+  const due = (t: Task) => t.kind === 'accumulating' && t.nextDue !== null && daysFrom(plan.date, t.nextDue) <= 0
+  const groups: { title: string; items: Task[] }[] = [
+    { title: 'לפי הצורך', items: free.filter(t => t.kind === 'onDemand') },
+    { title: 'הגיע זמנן', items: free.filter(due) },
+    { title: 'אפשר להקדים', items: free.filter(t => t.kind === 'accumulating' && !due(t)).sort((a, b) => (a.nextDue ?? '').localeCompare(b.nextDue ?? '')) },
+    { title: 'בימים אחרים', items: free.filter(t => t.kind === 'slot') }
+  ]
+
+  return (
+    <Dialog title="הוספה להיום" onClose={onClose}>
+      <div className="spread"><h2>מה להוסיף להיום?</h2><button className="btn2" onClick={onClose}>סגירה</button></div>
+      <input className="inp" id="add-find" type="search" placeholder="חיפוש משימה" value={find} onChange={e => setFind(e.target.value)} />
+      {tasks.isPending && <div className="empty">טוען…</div>}
+      {groups.filter(g => g.items.length).map(g => (
+        <section key={g.title} className="col">
+          <h3 className="sm-h">{g.title}</h3>
+          {g.items.map(t => (
+            <button key={t.id} className="task compact" style={{ '--c': CATS[t.category].color } as React.CSSProperties} onClick={() => onAdd(t.id)}>
+              <CatTile cat={t.category} size={34} />
+              <span className="tx"><b>{t.name}</b><span className="meta">{freqText(t)} · {t.estMinutes} דק׳</span></span>
+              <span className="plus" aria-hidden="true">+</span>
+            </button>
+          ))}
+        </section>
+      ))}
+      {tasks.data && !free.length && <div className="empty">{f ? 'לא נמצאה משימה כזו.' : 'כל המשימות כבר ברשימה של היום.'}</div>}
+      <span className="sub sm">משימה חדשה שעושים רק כשצריך? מוסיפים אותה במסך המשימות, עם תדירות "לפי הצורך".</span>
     </Dialog>
   )
 }

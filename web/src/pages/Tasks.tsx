@@ -4,8 +4,9 @@ import { api } from '../api'
 import type { Me, Task, TaskInput } from '../types'
 import { CAT_KEYS, CATS, CatTile, DAYS, Dialog, freqText, hours, nextText, Switch, toast, UNITS, weeklyMinutes } from '../ui'
 
-const approx = (t: Task) => t.kind === 'slot' ? 0 : t.interval!.value * { day: 1, week: 7, month: 30, year: 365 }[t.interval!.unit]
+const approx = (t: Task) => t.kind !== 'accumulating' ? 0 : t.interval!.value * { day: 1, week: 7, month: 30, year: 365 }[t.interval!.unit]
 const GROUPS: { title: string; test: (t: Task) => boolean }[] = [
+  { title: 'לפי הצורך', test: t => t.kind === 'onDemand' },
   { title: 'כל יום / בימים קבועים', test: t => t.kind === 'slot' || approx(t) === 1 },
   { title: 'כל כמה ימים', test: t => approx(t) > 1 && approx(t) < 7 },
   { title: 'כל שבוע–שבועיים', test: t => approx(t) >= 7 && approx(t) < 30 },
@@ -50,7 +51,7 @@ export function Tasks({ me: _me }: { me: Me }) {
                 <button key={t.id} className={'task' + (t.isPaused ? ' paused' : '')} style={{ '--c': CATS[t.category].color } as React.CSSProperties} onClick={() => setEditing(t)}>
                   <CatTile cat={t.category} />
                   <span className="tx"><b>{t.name}</b>
-                    <span className="meta">{freqText(t)} · {t.estMinutes} דק׳{t.kind === 'slot' && <span className="tag t-slot">לפי מועד</span>}</span></span>
+                    <span className="meta">{freqText(t)} · {t.estMinutes} דק׳{t.kind === 'slot' && <span className="tag t-slot">ימים קבועים</span>}</span></span>
                   <span className={'tag nowrap ' + (nx.waiting ? 't-must' : 't-later')}>{nx.text}</span>
                 </button>
               )
@@ -77,6 +78,7 @@ function TaskEditor({ task, onClose }: { task: Task | null; onClose: () => void 
 
   const preview = t.kind === 'accumulating'
     ? `נספר מהביצוע האחרון · ${freqText(t)}`
+    : t.kind === 'onDemand' ? 'לא נכנסת לבד. מוסיפים אותה להיום כשצריך, בכפתור "הוספת משימה להיום".'
     : t.days.length ? `${freqText(t)} · אם עבר היום – מדלגים, בלי צבירה` : 'יש לבחור לפחות יום אחד'
 
   async function save() {
@@ -118,12 +120,14 @@ function TaskEditor({ task, onClose }: { task: Task | null; onClose: () => void 
       <div className="fl"><span>זמן משוער (דקות)</span><div className="chips">
         {[5, 10, 15, 20, 30, 45, 60, 90].map(m => <button key={m} className="chip mins" aria-pressed={t.estMinutes === m} onClick={() => set({ estMinutes: m })}>{m}</button>)}
       </div></div>
-      <div className="fl"><span>מה קורה אם לא הספקתי?</span><div className="two">
+      <div className="fl"><span>מתי היא נכנסת לרשימה?</span><div className="three">
         <button className="en" style={{ '--c': '#5B4BDB' } as React.CSSProperties} aria-pressed={t.kind === 'accumulating'} onClick={() => set({ kind: 'accumulating' })}>
-          <b>מחכה לי</b><span>נשארת ברשימה עד שאבצע</span></button>
+          <b>כל כמה זמן</b><span>לא הספקתי? מחכה לי</span></button>
         <button className="en" style={{ '--c': '#5B4BDB' } as React.CSSProperties} aria-pressed={t.kind === 'slot'}
           onClick={() => set({ kind: 'slot', days: t.days.length ? t.days : [new Date().getDay()] })}>
-          <b>לפי מועד</b><span>עבר הזמן? מדלגים</span></button>
+          <b>בימים קבועים</b><span>עבר היום? מדלגים</span></button>
+        <button className="en" style={{ '--c': '#5B4BDB' } as React.CSSProperties} aria-pressed={t.kind === 'onDemand'} onClick={() => set({ kind: 'onDemand' })}>
+          <b>לפי הצורך</b><span>רק כשמוסיפים אותה</span></button>
       </div></div>
       <div className="card fl"><span>תדירות</span>
         {t.kind === 'accumulating' ? (
@@ -136,7 +140,7 @@ function TaskEditor({ task, onClose }: { task: Task | null; onClose: () => void 
             <div className="chips">{(Object.keys(UNITS) as (keyof typeof UNITS)[]).map(u =>
               <button key={u} className="chip" aria-pressed={iv.unit === u} onClick={() => set({ interval: { ...iv, unit: u } })}>{UNITS[u][iv.value === 1 ? 0 : 1]}</button>)}</div>
           </div>
-        ) : (
+        ) : t.kind === 'slot' && (
           <div className="g7">{DAYS.map((d, i) => (
             <button key={i} className="chip" aria-pressed={t.days.includes(i)}
               onClick={() => set({ days: t.days.includes(i) ? t.days.filter(x => x !== i) : [...t.days, i].sort() })}>{d}</button>))}</div>

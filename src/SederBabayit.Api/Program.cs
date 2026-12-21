@@ -190,6 +190,13 @@ my.MapPut("/tasks/{id:guid}", (Guid id, TaskInput i, Caller c, HomeService s, Ca
 my.MapPut("/tasks/{id:guid}/paused", async (Guid id, PausedInput i, Caller c, HomeService s, CancellationToken ct) => { await s.SetPausedAsync(c, id, i.Paused, ct); return Results.NoContent(); });
 my.MapDelete("/tasks/{id:guid}", async (Guid id, Caller c, HomeService s, CancellationToken ct) => { await s.DeleteTaskAsync(c, id, ct); return Results.NoContent(); });
 my.MapPost("/tasks/{id:guid}/completions/{date}", async (Guid id, DateOnly date, Caller c, HomeService s, CancellationToken ct) => { await s.CompleteAsync(c, id, date, ct); return Results.NoContent(); });
+// Hand changes to a day's list: add / remove / restore (back to automatic).
+my.MapPost("/days/{date}/tasks/{id:guid}/{action}", async (DateOnly date, Guid id, string action, Caller c, HomeService s, CancellationToken ct) =>
+{
+    if (!Enum.TryParse<HomeService.DayAction>(action, ignoreCase: true, out var a) || !Enum.IsDefined(a)) return Results.NotFound();
+    await s.ChangeDayAsync(c, id, date, a, ct);
+    return Results.NoContent();
+});
 my.MapDelete("/tasks/{id:guid}/completions/{date}", async (Guid id, DateOnly date, Caller c, HomeService s, CancellationToken ct) => { await s.UncompleteAsync(c, id, date, ct); return Results.NoContent(); });
 
 api.MapFallback(() => Results.NotFound());

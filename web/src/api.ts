@@ -37,6 +37,9 @@ export const api = {
   complete: (id: string, date: string) => call<void>('POST', `/tasks/${id}/completions/${date}`),
   uncomplete: (id: string, date: string) => call<void>('DELETE', `/tasks/${id}/completions/${date}`),
 
+  /** Hand changes to a day's list. restore = back to the automatic plan. */
+  changeDay: (date: string, id: string, action: 'add' | 'remove' | 'restore') => call<void>('POST', `/days/${date}/tasks/${id}/${action}`),
+
   tasks: () => call<Task[]>('GET', '/tasks'),
   createTask: (t: TaskInput) => call<Task>('POST', '/tasks', t),
   updateTask: (id: string, t: TaskInput) => call<Task>('PUT', `/tasks/${id}`, t),

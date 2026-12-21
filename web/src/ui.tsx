@@ -32,6 +32,7 @@ const approxDays = (i: Interval) => i.value * { day: 1, week: 7, month: 30, year
 export const presetKey = (i: Interval) => `${i.value}${i.unit}`
 
 export function freqText(t: Pick<TaskInput, 'kind' | 'interval' | 'days'>): string {
+  if (t.kind === 'onDemand') return 'לפי הצורך'
   if (t.kind === 'slot') return t.days.length === 7 ? 'כל יום' : 'בימים ' + t.days.map(d => DAYS[d]).join(', ')
   const i = t.interval!
   const preset = PRESETS.find(p => presetKey(p.interval) === presetKey(i))
@@ -40,7 +41,7 @@ export function freqText(t: Pick<TaskInput, 'kind' | 'interval' | 'days'>): stri
 }
 
 export const weeklyMinutes = (t: TaskInput) =>
-  t.kind === 'slot' ? t.estMinutes * t.days.length : (t.estMinutes * 7) / approxDays(t.interval!)
+  t.kind === 'onDemand' ? 0 : t.kind === 'slot' ? t.estMinutes * t.days.length : (t.estMinutes * 7) / approxDays(t.interval!)
 
 export function hours(min: number): string {
   const q = Math.round(min / 15) * 15, h = Math.floor(q / 60), r = q % 60
@@ -57,6 +58,7 @@ export function daysFrom(today: string, date: string): number {
 
 export function nextText(t: Task, today: string): { text: string; waiting: boolean } {
   if (t.isPaused) return { text: 'מושהית', waiting: false }
+  if (t.kind === 'onDemand') return { text: 'כשצריך', waiting: false }
   if (!t.nextDue) return { text: '—', waiting: false }
   const n = daysFrom(today, t.nextDue)
   if (t.kind === 'accumulating' && n <= 0) return { text: 'מחכה לך', waiting: true }

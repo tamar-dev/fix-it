@@ -255,6 +255,52 @@ namespace SederBabayit.Infrastructure.Persistence.Migrations
                     b.ToTable("completions", (string)null);
                 });
 
+            modelBuilder.Entity("SederBabayit.Domain.DayOverride", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("at");
+
+                    b.Property<string>("ByUserId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("by_user_id");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date")
+                        .HasColumnName("date");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<bool>("IsAdded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_added");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("task_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_day_overrides");
+
+                    b.HasIndex("HouseholdId", "Date")
+                        .HasDatabaseName("ix_day_overrides_household_id_date");
+
+                    b.HasIndex("TaskId", "Date")
+                        .IsUnique()
+                        .HasDatabaseName("ix_day_overrides_task_id_date");
+
+                    b.ToTable("day_overrides", (string)null);
+                });
+
             modelBuilder.Entity("SederBabayit.Domain.HouseTask", b =>
                 {
                     b.Property<Guid>("Id")
@@ -580,6 +626,16 @@ namespace SederBabayit.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_completions_tasks_task_id");
+                });
+
+            modelBuilder.Entity("SederBabayit.Domain.DayOverride", b =>
+                {
+                    b.HasOne("SederBabayit.Domain.HouseTask", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_day_overrides_tasks_task_id");
                 });
 
             modelBuilder.Entity("SederBabayit.Domain.HouseTask", b =>

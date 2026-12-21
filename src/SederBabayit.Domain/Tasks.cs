@@ -6,7 +6,9 @@ public enum TaskKind
     /// <summary>Stays pending until done; next due date counts from the last completion.</summary>
     Accumulating = 0,
     /// <summary>Bound to fixed weekdays; a missed day is skipped, never carried over.</summary>
-    Slot = 1
+    Slot = 1,
+    /// <summary>No schedule: enters a day's list only when someone adds it ("as needed").</summary>
+    OnDemand = 2
 }
 
 public enum Category { Kitchen = 0, Laundry = 1, Cleaning = 2, Kids = 3, Entry = 4, Other = 5 }
@@ -105,6 +107,7 @@ public sealed class HouseTask
                 throw new DomainException("למשימה לפי מועד חייב להיות לפחות יום אחד.");
             case TaskKind.Accumulating:
             case TaskKind.Slot:
+            case TaskKind.OnDemand:
                 break;
             default:
                 throw new DomainException("סוג משימה לא מוכר.");
@@ -118,6 +121,13 @@ public sealed class HouseTask
         _intervalUnit = kind == TaskKind.Accumulating ? interval!.Value.Unit : null;
         Days = kind == TaskKind.Slot ? days & WeekDays.All : WeekDays.None;
         IsMust = isMust;
+    }
+
+    public static HouseTask CreateOnDemand(Guid householdId, string name, Category category, int estMinutes, bool isMust = false)
+    {
+        var t = new HouseTask { Id = Guid.NewGuid(), HouseholdId = householdId, CreatedAt = DateTimeOffset.UtcNow };
+        t.Update(name, category, estMinutes, TaskKind.OnDemand, null, WeekDays.None, isMust);
+        return t;
     }
 
     public void SetPaused(bool paused) => IsPaused = paused;
@@ -147,6 +157,32 @@ public sealed class Completion
             CompletedByUserId = userId, CompletedAt = at, ActualMinutes = actualMinutes
         };
     }
+}
+
+/// <summary>
+/// A person's change to one day's list: a task added by hand (even when not
+/// due, or an as-needed task), or a task taken off that day. One per task per day.
+/// </summary>
+public sealed class DayOverride
+{
+    public Guid Id { get; private set; }
+    public Guid HouseholdId { get; private set; }
+    public Guid TaskId { get; private set; }
+    public DateOnly Date { get; private set; }
+    /// <summary>True: added to the day. False: removed from it.</summary>
+    public bool IsAdded { get; private set; }
+    public string ByUserId { get; private set; } = "";
+    public DateTimeOffset At { get; private set; }
+
+    private DayOverride() { }
+
+    public static DayOverride Create(HouseTask task, DateOnly date, bool isAdded, string userId, DateTimeOffset at) => new()
+    {
+        Id = Guid.NewGuid(), HouseholdId = task.HouseholdId, TaskId = task.Id, Date = date,
+        IsAdded = isAdded, ByUserId = userId, At = at
+    };
+
+    public void Set(bool isAdded, string userId, DateTimeOffset at) { IsAdded = isAdded; ByUserId = userId; At = at; }
 }
 
 public sealed class DomainException(string message) : Exception(message);

@@ -13,13 +13,13 @@ public sealed record TaskDto(
     IntervalDto? Interval, int[] Days, bool IsMust, bool IsPaused,
     DateOnly? LastDone, DateOnly? NextDue);
 
-public sealed record PlanItemDto(TaskDto Task, bool IsDone, bool IsQuickWin);
+public sealed record PlanItemDto(TaskDto Task, bool IsDone, bool IsQuickWin, bool IsManual);
 public sealed record WeeklyDto(int Done, int Goal);
 public sealed record WeekDayLoadDto(DateOnly Date, int DayOfWeek, int Minutes, bool IsHeavy, bool IsToday);
 
 public sealed record PlanDto(
     DateOnly Date, int DayOfWeek, Energy Energy, int CapacityMinutes, bool IsHeavyDay, int DeferredCount,
-    IReadOnlyList<PlanItemDto> Items, WeeklyDto Weekly, IReadOnlyList<WeekDayLoadDto> Week);
+    IReadOnlyList<PlanItemDto> Items, IReadOnlyList<TaskDto> Removed, WeeklyDto Weekly, IReadOnlyList<WeekDayLoadDto> Week);
 
 public sealed record DayProfileDto(int CapacityMinutes, bool IsHeavy);
 public sealed record UserDto(string Id, string Email, string DisplayName);

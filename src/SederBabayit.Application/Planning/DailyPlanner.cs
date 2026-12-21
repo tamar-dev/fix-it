@@ -2,7 +2,7 @@ using SederBabayit.Domain;
 
 namespace SederBabayit.Application.Planning;
 
-public sealed record PlanItem(HouseTask Task, bool IsDone, bool IsQuickWin, double Urgency);
+public sealed record PlanItem(HouseTask Task, bool IsDone, bool IsQuickWin, double Urgency, bool IsManual = false);
 
 public sealed record DailyPlan(
     DateOnly Date,
@@ -10,7 +10,8 @@ public sealed record DailyPlan(
     int CapacityMinutes,
     bool IsHeavyDay,
     IReadOnlyList<PlanItem> Items,
-    int DeferredCount)
+    int DeferredCount,
+    IReadOnlyList<HouseTask> Removed)
 {
     public int TotalMinutes => Items.Sum(i => i.Task.EstMinutes);
     public int RemainingMinutes => Items.Where(i => !i.IsDone).Sum(i => i.Task.EstMinutes);
@@ -65,23 +66,41 @@ public static class DailyPlanner
 
     /// <summary>
     /// Builds the plan for one day:
-    /// 1. slot tasks scheduled for the weekday always enter;
-    /// 2. accumulating tasks already done today stay (so ticking one off does not move the list);
-    /// 3. due accumulating tasks enter by urgency: musts always, others while the
+    /// 1. tasks someone added to the day by hand always enter (any kind, even when not due);
+    /// 2. slot tasks scheduled for the weekday enter, unless taken off the day;
+    /// 3. tasks already done that day stay (so ticking one off does not move the list);
+    /// 4. due accumulating tasks enter by urgency: musts always, others while the
     ///    energy-scaled capacity lasts, and on a heavy day only with high energy;
-    /// 4. one short pending task is moved to the top as a quick win.
+    /// 5. one short pending task is moved to the top as a quick win.
+    /// A task taken off the day is left out (unless already done) and does not count as deferred.
+    /// As-needed tasks never enter by themselves.
     /// </summary>
+    /// <param name="overrides">Task id → true if added to this day, false if removed from it.</param>
     public static DailyPlan Plan(DateOnly date, Energy energy, Household household,
-        IEnumerable<HouseTask> tasks, CompletionIndex completions)
+        IEnumerable<HouseTask> tasks, CompletionIndex completions, IReadOnlyDictionary<Guid, bool>? overrides = null)
     {
+        overrides ??= new Dictionary<Guid, bool>();
         var day = household.Day(date.DayOfWeek);
         var capacity = (int)Math.Round(day.CapacityMinutes * energy.Factor());
-        var active = tasks.Where(t => !t.IsPaused).ToList();
+        var all = tasks.ToList();
+        bool Done(HouseTask t) => completions.DoneOn(t.Id, date);
+        bool Added(HouseTask t) => overrides.TryGetValue(t.Id, out var a) && a;
+        bool Removed(HouseTask t) => overrides.TryGetValue(t.Id, out var a) && !a && !Done(t);
 
-        var slots = active.Where(t => t.IsScheduledOn(date.DayOfWeek)).ToList();
-        var accDone = active.Where(t => t.Kind == TaskKind.Accumulating && completions.DoneOn(t.Id, date)).ToList();
+        var included = new List<(HouseTask Task, double Urgency, bool Manual)>();
+        var seen = new HashSet<Guid>();
+        void Include(HouseTask t, bool manual)
+        {
+            if (seen.Add(t.Id)) included.Add((t, Urgency(t, date, completions), manual));
+        }
+
+        foreach (var t in all.Where(Added)) Include(t, manual: true);
+        var active = all.Where(t => !t.IsPaused && !Removed(t)).ToList();
+        foreach (var t in active.Where(t => t.IsScheduledOn(date.DayOfWeek))) Include(t, false);
+        foreach (var t in active.Where(Done)) Include(t, false);
+
         var candidates = active
-            .Where(t => t.Kind == TaskKind.Accumulating && !completions.DoneOn(t.Id, date))
+            .Where(t => t.Kind == TaskKind.Accumulating && !seen.Contains(t.Id))
             .Select(t => (Task: t, Urgency: Urgency(t, date, completions)))
             .Where(x => x.Urgency >= 1)
             .OrderByDescending(x => x.Task.IsMust)
@@ -90,21 +109,18 @@ public static class DailyPlanner
             .ThenBy(x => x.Task.Id)
             .ToList();
 
-        var used = slots.Sum(t => t.EstMinutes) + accDone.Sum(t => t.EstMinutes);
-        var picked = new List<(HouseTask Task, double Urgency)>();
+        var used = included.Sum(x => x.Task.EstMinutes);
+        var deferred = 0;
         foreach (var c in candidates)
         {
-            if (c.Task.IsMust) { picked.Add(c); used += c.Task.EstMinutes; continue; }
-            if (day.IsHeavy && energy != Energy.High) continue;
-            if (used + c.Task.EstMinutes > capacity) continue;
-            picked.Add(c);
+            var fits = c.Task.IsMust || ((!day.IsHeavy || energy == Energy.High) && used + c.Task.EstMinutes <= capacity);
+            if (!fits) { deferred++; continue; }
+            Include(c.Task, false);
             used += c.Task.EstMinutes;
         }
 
-        var items = slots.Select(t => (t, 0d))
-            .Concat(accDone.Select(t => (t, Urgency(t, date, completions))))
-            .Concat(picked)
-            .Select(x => new PlanItem(x.Item1, completions.DoneOn(x.Item1.Id, date), false, x.Item2))
+        var items = included
+            .Select(x => new PlanItem(x.Task, Done(x.Task), false, x.Urgency, x.Manual))
             .OrderByDescending(i => i.IsDone)
             .ThenByDescending(i => i.Task.IsMust)
             .ToList();
@@ -118,7 +134,10 @@ public static class DailyPlanner
             items.Insert(firstPending < 0 ? items.Count : firstPending, quick with { IsQuickWin = true });
         }
 
-        return new DailyPlan(date, energy, capacity, day.IsHeavy, items, candidates.Count - picked.Count);
+        // Only list removals that hid something: a task that would otherwise be on today's list.
+        var removed = all.Where(t => Removed(t) && !t.IsPaused &&
+            (t.IsScheduledOn(date.DayOfWeek) || (t.Kind == TaskKind.Accumulating && Urgency(t, date, completions) >= 1))).ToList();
+        return new DailyPlan(date, energy, capacity, day.IsHeavy, items, deferred, removed);
     }
 
     /// <summary>Returns the pending items that fit in the given minutes, in plan order ("I only have 10 minutes").</summary>

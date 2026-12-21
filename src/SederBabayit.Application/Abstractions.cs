@@ -10,6 +10,7 @@ public interface IAppDbContext
     DbSet<Completion> Completions { get; }
     DbSet<UserProfile> Profiles { get; }
     DbSet<HouseholdInvite> Invites { get; }
+    DbSet<DayOverride> DayOverrides { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 

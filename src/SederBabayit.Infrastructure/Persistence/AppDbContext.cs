@@ -20,6 +20,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<Completion> Completions => Set<Completion>();
     public DbSet<UserProfile> Profiles => Set<UserProfile>();
     public DbSet<HouseholdInvite> Invites => Set<HouseholdInvite>();
+    public DbSet<DayOverride> DayOverrides => Set<DayOverride>();
     /// <summary>Cookie-encryption keys, kept in the database so sign-ins survive redeploys.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -57,6 +58,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.ToTable("completions");
             e.HasKey(x => x.Id);
             e.Property(x => x.CompletedByUserId).HasMaxLength(64);
+            e.HasIndex(x => new { x.TaskId, x.Date }).IsUnique();
+            e.HasIndex(x => new { x.HouseholdId, x.Date });
+            e.HasOne<HouseTask>().WithMany().HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<DayOverride>(e =>
+        {
+            e.ToTable("day_overrides");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ByUserId).HasMaxLength(64);
             e.HasIndex(x => new { x.TaskId, x.Date }).IsUnique();
             e.HasIndex(x => new { x.HouseholdId, x.Date });
             e.HasOne<HouseTask>().WithMany().HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);

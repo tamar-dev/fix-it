@@ -148,6 +148,78 @@ public class DailyPlannerTests
             Assert.InRange(Sunday.DayNumber - DailyPlanner.SpreadBaseline(Sunday, interval, i).DayNumber, 1, 3));
     }
 
+    private static Dictionary<Guid, bool> Add(params HouseTask[] t) => t.ToDictionary(x => x.Id, _ => true);
+    private static Dictionary<Guid, bool> Remove(params HouseTask[] t) => t.ToDictionary(x => x.Id, _ => false);
+
+    [Fact]
+    public void As_needed_task_never_enters_by_itself_but_enters_when_added()
+    {
+        var laundry = HouseTask.CreateOnDemand(H, "כביסה", Category.Laundry, 15);
+        Assert.Empty(DailyPlanner.Plan(Sunday, Energy.High, Home, [laundry], Done()).Items);
+
+        var item = Assert.Single(DailyPlanner.Plan(Sunday, Energy.Mid, Home, [laundry], Done(), Add(laundry)).Items);
+        Assert.True(item.IsManual);
+        Assert.Equal(0, DailyPlanner.Urgency(laundry, Sunday, Done()));
+    }
+
+    [Fact]
+    public void Added_task_enters_even_when_not_due_over_capacity_or_on_a_heavy_low_energy_day()
+    {
+        var fridge = Acc("מקרר", 200, 30);
+        var c = Done((fridge, Thursday.AddDays(-2)));
+        var plan = DailyPlanner.Plan(Thursday, Energy.Low, Home, [fridge], c, Add(fridge));
+        Assert.Contains(plan.Items, i => i.Task == fridge && i.IsManual);
+    }
+
+    [Fact]
+    public void Added_minutes_use_up_the_day_before_flexible_tasks()
+    {
+        var added = HouseTask.CreateOnDemand(H, "כביסה", Category.Laundry, 50);
+        var mop = Acc("רצפה", 20, 7);
+        var c = Done((mop, Sunday.AddDays(-7)));
+        var plan = DailyPlanner.Plan(Sunday, Energy.Mid, Home, [added, mop], c, Add(added)); // 60 capacity
+        Assert.Equal([added], plan.Items.Select(i => i.Task));
+        Assert.Equal(1, plan.DeferredCount);
+    }
+
+    [Fact]
+    public void Removed_task_leaves_the_day_is_listed_as_removed_and_is_not_counted_as_deferred()
+    {
+        var dinner = HouseTask.CreateSlot(H, "ארוחת ערב", Category.Kitchen, 40, WeekDays.Sunday);
+        var mop = Acc("רצפה", 20, 7);
+        var c = Done((mop, Sunday.AddDays(-7)));
+
+        var plan = DailyPlanner.Plan(Sunday, Energy.Mid, Home, [dinner, mop], c, Remove(dinner, mop));
+
+        Assert.Empty(plan.Items);
+        Assert.Equal(0, plan.DeferredCount);
+        Assert.Equal(2, plan.Removed.Count);
+    }
+
+    [Fact]
+    public void Removed_task_that_was_already_done_stays_visible()
+    {
+        var dinner = HouseTask.CreateSlot(H, "ארוחת ערב", Category.Kitchen, 40, WeekDays.Sunday);
+        var plan = DailyPlanner.Plan(Sunday, Energy.Mid, Home, [dinner], Done((dinner, Sunday)), Remove(dinner));
+        Assert.True(Assert.Single(plan.Items).IsDone);
+        Assert.Empty(plan.Removed);
+    }
+
+    [Fact]
+    public void Removing_a_task_that_would_not_be_on_the_list_anyway_is_not_shown_as_removed()
+    {
+        var fridge = Acc("מקרר", 30, 30);
+        var plan = DailyPlanner.Plan(Sunday, Energy.Mid, Home, [fridge], Done((fridge, Sunday.AddDays(-2))), Remove(fridge));
+        Assert.Empty(plan.Removed);
+    }
+
+    [Fact]
+    public void As_needed_task_done_today_stays_on_the_list()
+    {
+        var laundry = HouseTask.CreateOnDemand(H, "כביסה", Category.Laundry, 15);
+        Assert.Single(DailyPlanner.Plan(Sunday, Energy.Mid, Home, [laundry], Done((laundry, Sunday))).Items);
+    }
+
     [Fact]
     public void FitIn_picks_pending_items_that_fit_the_minutes()
     {
